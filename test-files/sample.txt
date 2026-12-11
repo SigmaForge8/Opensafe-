@@ -1,0 +1,3 @@
+OpenSafe Sandbox Test Document
+This file is used to test restricted document access.
+No sensitive information is stored here.
