@@ -42,3 +42,44 @@ def test_version_argument(capsys):
 
     assert result.value.code == 0
     assert "OpenSafe 0.1.0" in captured.out
+
+def test_valid_document_argument(tmp_path, capsys):
+    """Verify that the CLI accepts a valid TXT document."""
+
+    document = tmp_path / "sample.txt"
+    document.write_text("OpenSafe CLI integration test")
+
+    result = main([str(document)])
+
+    captured = capsys.readouterr()
+
+    assert result == 0
+    assert "Document passed basic validation." in captured.out
+    assert str(document.resolve()) in captured.out
+
+
+def test_invalid_document_argument(tmp_path, capsys):
+    """Verify that the CLI rejects a missing document."""
+
+    document = tmp_path / "missing.txt"
+
+    result = main([str(document)])
+
+    captured = capsys.readouterr()
+
+    assert result == 1
+    assert "Document does not exist." in captured.out
+
+
+def test_unsupported_document_argument(tmp_path, capsys):
+    """Verify that the CLI rejects unsupported document formats."""
+
+    document = tmp_path / "sample.docx"
+    document.write_text("Unsupported document")
+
+    result = main([str(document)])
+
+    captured = capsys.readouterr()
+
+    assert result == 1
+    assert "Unsupported document format" in captured.out

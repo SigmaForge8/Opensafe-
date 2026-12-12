@@ -1,13 +1,13 @@
 """
 OpenSafe command-line application entry point.
 
-This module currently provides basic application information.
-Document sandbox functionality will be added in later milestones.
+This module handles command-line arguments and document validation.
 """
 
 import argparse
 
 from opensafe import __version__
+from opensafe.validator import validate_document
 
 
 def build_parser():
@@ -24,6 +24,12 @@ def build_parser():
         version=f"OpenSafe {__version__}",
     )
 
+    parser.add_argument(
+        "document",
+        nargs="?",
+        help="Path to the PDF or TXT document to validate.",
+    )
+
     return parser
 
 
@@ -33,13 +39,23 @@ def main(argv=None):
     parser = build_parser()
 
     # Parse the supplied command-line arguments.
-    parser.parse_args(argv)
+    args = parser.parse_args(argv)
 
-    # Until document-opening functionality is implemented,
-    # display the available application options.
-    parser.print_help()
+    # Display help when no document is provided.
+    if not args.document:
+        parser.print_help()
+        return 0
 
-    return 0
+    # Validate the selected document.
+    is_valid, message, document_path = validate_document(args.document)
+
+    print(f"\nOpenSafe: {message}")
+
+    if is_valid:
+        print(f"Selected document: {document_path}")
+        return 0
+
+    return 1
 
 
 if __name__ == "__main__":
