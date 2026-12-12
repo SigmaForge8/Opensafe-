@@ -6,7 +6,7 @@ OpenSafe is an educational cybersecurity project designed to open documents insi
 
 The project uses Linux isolation technologies, including Bubblewrap and Linux namespaces.
 
-> **Project status:** Early development. The Python application foundation and initial Bubblewrap isolation tests have been verified. Restricted document access and document-reader integration are not yet implemented.
+> **Project status:** Early development. The Python application foundation, document validation module, CLI integration, and initial Bubblewrap isolation tests have been implemented and tested. Restricted document access, sandbox launcher integration, and document-reader integration are still pending.
 
 ---
 
@@ -21,7 +21,7 @@ OpenSafe aims to:
 - Run document-reading applications with reduced privileges.
 - Clean up temporary resources after use.
 
-The initial version will use a command-line interface. A graphical interface may be considered later.
+The initial version uses a command-line interface. A graphical interface may be considered later.
 
 ## 2. Technology Stack
 
@@ -37,8 +37,6 @@ The initial version will use a command-line interface. A graphical interface may
 
 ## 3. Development Environment
 
-The project is currently developed inside an Ubuntu VMware virtual machine.
-
 | Component | Details |
 |---|---|
 | Operating system | Ubuntu 26.04.1 |
@@ -46,7 +44,7 @@ The project is currently developed inside an Ubuntu VMware virtual machine.
 | Python | 3.14.4 |
 | Bubblewrap | 0.11.1-1ubuntu0.3 |
 | AppArmor | 5.0.2 |
-| Python testing | pytest 9.2.0 |
+| pytest | 9.2.0 |
 
 ## 4. Current Project Structure
 
@@ -60,20 +58,16 @@ OpenSafe/
 ├── src/
 │   └── opensafe/
 │       ├── __init__.py
-│       └── main.py
+│       ├── main.py
+│       └── validator.py
 │
 ├── tests/
-│   └── test_main.py
+│   ├── test_main.py
+│   └── test_validator.py
 │
-├── test-files/
-│   └── sample.txt
-│
-├── config/
-├── docs/
-└── logs/
+└── test-files/
+    └── sample.txt
 ```
-
-Some directories are reserved for future modules and documentation. Features will be added as they are implemented and tested.
 
 ## 5. Installation
 
@@ -103,55 +97,101 @@ python -m pip install -e .
 python -m pip install -r requirements-dev.txt
 ```
 
-## 6. Running OpenSafe
+## 6. Document Validation
 
-Display the application version:
+OpenSafe currently supports these document extensions:
+
+| Extension | Support |
+|---|---|
+| PDF | Supported |
+| TXT | Supported |
+
+The validation module performs the following basic checks:
+
+1. A document path must be provided.
+2. The selected document must exist.
+3. The selected path must point to a regular file.
+4. The extension must be PDF or TXT.
+5. The current user must have read access.
+6. The document must not exceed 50 MiB.
+
+**Important:** These checks validate the path and basic file properties. They do not inspect document contents, detect malware, or guarantee that a document is safe.
+
+## 7. Running OpenSafe
+
+### 7.1 Display application version
 
 ```bash
 opensafe --version
 ```
 
-Display available command-line options:
+### 7.2 Display help
 
 ```bash
 opensafe
 ```
 
-The Python module can also be executed directly:
+### 7.3 Validate a TXT document
 
 ```bash
-python -m opensafe.main
+opensafe test-files/sample.txt
 ```
 
-**Current limitation:** The CLI currently displays application information and help. It does not yet open documents or launch a sandbox.
+### 7.4 Validate a PDF document
 
-## 7. Running Tests
+```bash
+opensafe document.pdf
+```
 
-Run the automated test suite:
+Replace `document.pdf` with the actual path to your PDF file.
+
+### 7.5 Test an invalid document
+
+```bash
+opensafe missing.pdf
+```
+
+OpenSafe displays an error if the document does not exist.
+
+### Current limitation
+
+The CLI currently validates the selected document and displays its resolved path. It does not yet open the document or launch a restricted sandbox.
+
+## 8. Running Automated Tests
+
+Run the complete test suite:
 
 ```bash
 python -m pytest -v
 ```
 
-The initial test suite checks:
+The automated tests cover:
 
 - Application version.
-- Command-line parser name.
+- Command-line parser.
 - Help output.
 - Version argument.
+- Valid document selection.
+- Missing document rejection.
+- Unsupported extension rejection.
+- Empty path rejection.
+- Directory rejection.
+- File-size limit.
+- PDF and TXT extension handling.
+- Uppercase file extensions.
+- Invalid path input types.
 
-**Latest verified result:** 4 tests passed.
+**Latest verified result: 16 tests passed.**
 
-## 8. Sandbox Research and Initial Tests
+## 9. Sandbox Research and Initial Tests
 
-### 8.1 Environment Investigation
+### 9.1 Environment Investigation
 
 The initial setup included:
 
 - Inspecting Linux namespace support.
 - Installing the `uidmap` package.
 - Inspecting AppArmor security policies.
-- Installing `apparmor-utils`.
 - Investigating unprivileged namespace restrictions.
 
 Direct unprivileged UID mapping using `unshare -Ur` failed with:
@@ -162,7 +202,7 @@ Operation not permitted
 
 AppArmor was kept enabled. Bubblewrap was investigated as an alternative.
 
-### 8.2 Basic Bubblewrap Test
+### 9.2 Basic Bubblewrap Test
 
 The following command successfully launched a basic sandbox:
 
@@ -176,9 +216,9 @@ Observed exit code:
 0
 ```
 
-### 8.3 Initial Isolation Test
+### 9.3 Initial Isolation Test
 
-The following capabilities were tested with Bubblewrap:
+The following capabilities were tested:
 
 - User namespace creation.
 - PID namespace creation.
@@ -202,7 +242,7 @@ PASS: root filesystem is read-only
 
 These tests establish initial functionality only. They do not constitute a complete security assessment or prove protection against sandbox escapes.
 
-## 9. Development Status
+## 10. Development Status
 
 | Component | Status |
 |---|---|
@@ -213,17 +253,15 @@ These tests establish initial functionality only. They do not constitute a compl
 | Python package foundation | Completed |
 | Editable installation | Passed |
 | CLI version and help commands | Passed |
-| Initial automated tests | 4 passed |
-| Document validation | Pending |
+| Document validation module | Implemented and tested |
+| Document validation | Completed |
+| CLI document validation integration | Completed |
+| Automated validation tests | 16 passed |
 | Restricted document access | Pending |
 | Sandbox launcher integration | Pending |
 | Document reader integration | Pending |
-| Resource limits | Pending |
-| Safe cleanup | Pending |
-| Security testing | Pending |
-| Graphical interface | Future work |
 
-## 10. Planned Application Workflow
+## 11. Planned Application Workflow
 
 The intended workflow is:
 
@@ -235,9 +273,9 @@ The intended workflow is:
 6. The sandbox terminates after the reading session.
 7. Temporary resources are cleaned up.
 
-This workflow is a design plan, not an implemented feature.
+This workflow is a design plan. Only the initial document validation and CLI integration steps are currently implemented.
 
-## 11. Security Considerations
+## 12. Security Considerations
 
 OpenSafe is being developed with a security-first approach.
 
@@ -251,7 +289,7 @@ OpenSafe is being developed with a security-first approach.
 
 No sandbox can guarantee complete protection against every vulnerability or escape technique. OpenSafe requires further security testing before it can be considered suitable for untrusted documents.
 
-## 12. Development Roadmap
+## 13. Development Roadmap
 
 - [x] Inspect Linux namespace support.
 - [x] Investigate Bubblewrap.
@@ -261,7 +299,9 @@ No sandbox can guarantee complete protection against every vulnerability or esca
 - [x] Create Python package foundation.
 - [x] Implement initial CLI help and version commands.
 - [x] Add initial automated tests.
-- [ ] Implement document validation.
+- [x] Implement basic document validation.
+- [x] Integrate document validation with the CLI.
+- [x] Add automated validation tests.
 - [ ] Implement restricted document access.
 - [ ] Build the sandbox launcher.
 - [ ] Integrate a command-line document reader.
@@ -270,13 +310,13 @@ No sandbox can guarantee complete protection against every vulnerability or esca
 - [ ] Perform security tests.
 - [ ] Develop a graphical interface.
 
-## 13. Team Contributions
+## 14. Team Contributions
 
 This project is being developed collaboratively.
 
 Team members will contribute to assigned modules, testing, documentation, and integration. Contributions will be tracked through Git commits and pull requests.
 
-## 14. Disclaimer
+## 15. Disclaimer
 
 OpenSafe is an educational cybersecurity project under development. It is not a production-ready security product.
 
