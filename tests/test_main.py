@@ -1,4 +1,8 @@
+
 """Automated tests for the OpenSafe command-line application."""
+
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 import pytest
 
@@ -43,19 +47,38 @@ def test_version_argument(capsys):
     assert result.value.code == 0
     assert "OpenSafe 0.1.0" in captured.out
 
+
 def test_valid_document_argument(tmp_path, capsys):
-    """Verify that the CLI accepts a valid TXT document."""
+    """Verify that a valid TXT document launches in the sandbox."""
 
     document = tmp_path / "sample.txt"
     document.write_text("OpenSafe CLI integration test")
 
-    result = main([str(document)])
+    mock_result = CompletedProcess(
+        args=[],
+        returncode=0,
+        stdout="OpenSafe CLI integration test\n",
+        stderr="",
+    )
+
+    with patch(
+        "opensafe.main.run_in_sandbox",
+        return_value=mock_result,
+    ) as mock_sandbox:
+
+        result = main([str(document)])
 
     captured = capsys.readouterr()
 
     assert result == 0
     assert "Document passed basic validation." in captured.out
-    assert str(document.resolve()) in captured.out
+    assert "Starting TXT document in sandbox" in captured.out
+    assert "OpenSafe CLI integration test" in captured.out
+
+    mock_sandbox.assert_called_once_with(
+        document.resolve(),
+        ["/bin/cat", "/document.txt"],
+    )
 
 
 def test_invalid_document_argument(tmp_path, capsys):
