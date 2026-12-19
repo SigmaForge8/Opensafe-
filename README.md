@@ -415,3 +415,12 @@ Use disposable virtual machines and harmless test documents during development a
 ---
 
 **OpenSafe — Safer Document Viewing Through Linux Isolation**
+
+## Task 1: Network Isolation Verification
+
+- **Code status:** Bubblewrap launcher (`src/opensafe/sandbox.py`) passes `--unshare-net` and is covered by existing tests (`tests/test_sandbox.py`).
+- **Host baseline:** `wlp0s20f3` had IP `192.168.100.207/24`, and `curl -I --max-time 10 https://example.com` returned `HTTP/2 200`.
+- **Sandbox interface check:** Running `bwrap` with `--ro-bind /usr /usr`, `--ro-bind /lib /lib`, `--ro-bind /lib64 /lib64`, `--proc /proc`, `--dev /dev`, `--unshare-net`, `/usr/bin/ip -brief address` showed only `lo` (`127.0.0.1/8`, `::1/128`, `EXIT=0`); host Wi-Fi interface was absent.
+- **Sandbox internet check:** Running `/usr/bin/curl -I --max-time 5 https://example.com` inside the same sandbox (with `/etc/resolv.conf` read-only bind) failed with `curl: (6) Could not resolve host: example.com` (`EXIT=6`).
+- **Automated tests:** `pytest -q` passed (`21 passed`).
+- **Limitations:** An isolated `lo` interface still exists inside the network namespace, and manual CLI verification on merged-usr Ubuntu required read-binding `/lib` and `/lib64` so the dynamic linker could execute `ip` and `curl`.
