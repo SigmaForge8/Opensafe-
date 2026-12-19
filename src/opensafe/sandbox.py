@@ -7,6 +7,23 @@ an isolated Linux environment with restricted document access.
 
 import shutil
 import subprocess
+
+from dataclasses import dataclass
+import resource
+
+
+@dataclass(frozen=True)
+class ResourceLimits:
+    cpu_seconds: int = 10
+    memory_bytes: int = 512 * 1024 * 1024
+    timeout_seconds: int = 60
+
+
+def _apply_limits(limits: ResourceLimits):
+    def _set_limits():
+        resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_seconds, limits.cpu_seconds))
+        resource.setrlimit(resource.RLIMIT_AS, (limits.memory_bytes, limits.memory_bytes))
+    return _set_limits
 from pathlib import Path
 
 
@@ -79,7 +96,7 @@ def build_sandbox_command(document_path, program):
     return command
 
 
-def run_in_sandbox(document_path, program):
+def run_in_sandbox(document_path, program, limits: ResourceLimits | None = None):
     """
     Run a program inside the Bubblewrap sandbox.
 
@@ -88,10 +105,12 @@ def run_in_sandbox(document_path, program):
 
     command = build_sandbox_command(document_path, program)
 
+    active_limits = limits or ResourceLimits()
     return subprocess.run(
         command,
         check=False,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=active_limits.timeout_seconds,
+        preexec_fn=_apply_limits(active_limits),
     )
