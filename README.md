@@ -415,3 +415,9 @@ Use disposable virtual machines and harmless test documents during development a
 ---
 
 **OpenSafe — Safer Document Viewing Through Linux Isolation**
+
+## Task 5 — Graphical Interface
+
+- Added `src/opensafe/gui.py` with `prepare_document_view()` and a Tkinter-based `launch_gui()` viewer supporting `.txt` file selection, validation checks, and read-only Bubblewrap execution.
+- Added `tests/test_gui.py` covering empty paths, unsupported extensions, and sandboxed output handling.
+- **Limitations:** System `python3-tk` (`tkinter`) is required to open the window; PDF rendering in the GUI remains a future enhancement.
