@@ -1,0 +1,35 @@
+# Dedicated AppArmor profile for OpenSafe Bubblewrap sandbox
+# Works alongside Ubuntu's /etc/apparmor.d/bwrap-userns-restrict
+
+abi <abi/4.0>,
+
+profile opensafe-bwrap /usr/bin/bwrap flags=(attach_disconnected) {
+  include <abstractions/base>
+
+  # Bubblewrap binary and shared libraries
+  /usr/bin/bwrap mr,
+  /usr/lib/** mr,
+  /lib/** mr,
+
+  # Read-only access to user-selected documents
+  owner @{HOME}/** r,
+
+  # Explicit denies for sensitive host paths
+  deny @{HOME}/.ssh/** rwx,
+  deny @{HOME}/.gnupg/** rwx,
+  deny /etc/shadow rwx,
+  deny /etc/gshadow rwx,
+
+  # Namespace / mount operations needed by bwrap
+  capability sys_admin,
+  capability setuid,
+  capability setgid,
+  userns,
+  mount,
+  umount,
+
+  # Block raw network sockets inside confined launcher
+  deny network inet,
+  deny network inet6,
+  deny network packet,
+}

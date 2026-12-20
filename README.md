@@ -415,3 +415,14 @@ Use disposable virtual machines and harmless test documents during development a
 ---
 
 **OpenSafe — Safer Document Viewing Through Linux Isolation**
+
+## Task 3 — Dedicated AppArmor Profile
+
+- Added `apparmor/opensafe-bwrap` as a dedicated AppArmor profile for OpenSafe's Bubblewrap (`bwrap`) sandbox execution, designed to coexist with Ubuntu's `/etc/apparmor.d/bwrap-userns-restrict`.
+- **Allowed operations:** `bwrap` execution and shared libraries, read-only access to user-selected documents under `@{HOME}`, and required namespace/mount permissions (`userns`, `mount`, `umount`, `sys_admin`, `setuid`, `setgid`).
+- **Denied operations:** Access to sensitive host paths (`~/.ssh`, `~/.gnupg`, `/etc/shadow`, `/etc/gshadow`) and raw network sockets (`inet`, `inet6`, `packet`).
+- **Verification:**
+  - Verified profile syntax using `/sbin/apparmor_parser -p apparmor/opensafe-bwrap`.
+  - Loaded profile and checked `aa-status`.
+  - Ran automated tests: `pytest -q` → **21 passed**.
+- **Remaining limitations:** `aa-enforce` / `aa-complain` CLI utilities were not pre-installed on this environment (`apparmor_parser` was used directly), and further per-file/PDF confinement can be refined in future phases.
