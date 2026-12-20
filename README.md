@@ -426,3 +426,10 @@ Use disposable virtual machines and harmless test documents during development a
   - Loaded profile and checked `aa-status`.
   - Ran automated tests: `pytest -q` → **21 passed**.
 - **Remaining limitations:** `aa-enforce` / `aa-complain` CLI utilities were not pre-installed on this environment (`apparmor_parser` was used directly), and further per-file/PDF confinement can be refined in future phases.
+
+## Task 4 — Further Security Testing
+
+- Added `tests/test_security.py` covering:
+  - Command-level checks (no host `$HOME` bind mount, `/tmp` backed by `tmpfs`, rejection of directories and invalid/empty program arguments).
+  - Live `bwrap` isolation tests (when user namespaces are permitted): read-only `/document.txt` enforcement, host file invisibility outside the mounted document, and `/tmp` + PID namespace isolation.
+- **Limitations:** Live `bwrap` tests depend on host AppArmor/userns policies (`bwrap-userns-restrict`) and skip automatically when unprivileged namespaces are restricted.
