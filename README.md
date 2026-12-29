@@ -6,7 +6,7 @@ OpenSafe is an educational cybersecurity project designed to open documents insi
 
 The project uses Python, Bubblewrap, and Linux namespaces to provide restricted document access.
 
-> **Project status:** Early development. Basic document validation, Bubblewrap isolation, command-line TXT viewing, per-process resource limits, execution timeouts, and aggregate resource enforcement using systemd and Linux cgroups have been implemented and tested. PDF viewing, graphical application support, AppArmor integration, and further security hardening remain under development.
+> **Project status:** Early development. Basic document validation, Bubblewrap isolation, command-line TXT viewing, per-process resource limits, execution timeouts, and aggregate resource enforcement using systemd and Linux cgroups have been implemented and tested. PDF viewing and graphical application support remain under development. Ubuntu's existing enforced Bubblewrap AppArmor profiles have been investigated and verified; a dedicated OpenSafe profile has not been implemented.
 
 ---
 
@@ -367,11 +367,11 @@ These tests establish basic functionality. They do not constitute a complete sec
 | Temporary storage | Tested |
 | User/PID/network namespace creation | Tested |
 | TXT sandbox CLI integration | Implemented and tested |
-| Automated test suite | 21 tests passed |
+| Automated test suite | 62 tests passed |
 | PDF sandbox viewing | Pending |
 | Graphical document viewer | Pending |
-| Resource limits | Pending |
-| Dedicated AppArmor profile | Pending |
+| Per-process and aggregate resource limits | Implemented and tested |
+| Ubuntu Bubblewrap AppArmor confinement | Verified (existing system profiles) |
 | Further security testing | Pending |
 
 ## 12. Planned Application Workflow
@@ -400,7 +400,7 @@ Current limitations include:
 - The sandbox still exposes broad read-only system directories.
 - Per-process CPU and virtual address-space limits, an execution timeout, and aggregate systemd/cgroup CPU, memory, swap, and task limits have been implemented and tested. The configured defaults require further tuning against real document workloads.
 - Network isolation has passed manual IPv4 TCP connectivity tests, but broader network security testing remains necessary.
-- A dedicated AppArmor profile has not been created.
+- Ubuntu's existing `bwrap` and stacked `unpriv_bwrap` AppArmor profiles were verified in enforce mode. The document-viewing process was confirmed to run under `bwrap//&unpriv_bwrap`. A dedicated OpenSafe profile has not been implemented.
 - Further testing is needed for filesystem races, symlinks, and sandbox escape resistance.
 - No malware detection or document content inspection is performed.
 
@@ -430,7 +430,7 @@ Use disposable virtual machines and harmless test documents during development.
 - [x] Verify network isolation through host-versus-sandbox connectivity tests.
 - [x] Implement per-process CPU, virtual address-space, and execution-time limits.
 - [x] Implement aggregate resource controls using systemd and Linux cgroups.
-- [ ] Develop a dedicated AppArmor profile.
+- [x] Investigate and verify Ubuntu's existing enforced Bubblewrap AppArmor profiles.
 - [ ] Perform further security testing.
 - [ ] Develop a graphical interface.
 
