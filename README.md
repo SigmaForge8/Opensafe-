@@ -178,7 +178,13 @@ The sandbox therefore has a restricted filesystem view rather than unrestricted 
 
 Bubblewrap creates separate user, process, and network namespaces.
 
-The network namespace is enabled in the current launcher. Network isolation and the absence of network connectivity still require dedicated verification.
+The network namespace is enabled through `--unshare-net`.
+
+Network isolation was manually verified by comparing host and sandbox connectivity. The host successfully connected to `1.1.1.1:443`, while the sandbox returned `101 (ENETUNREACH)`.
+
+Additional connection attempts to the default gateway and both host interface addresses also returned `ENETUNREACH` inside the sandbox. The corresponding host attempts returned `ECONNREFUSED`, indicating that no service was accepting connections on those tested ports.
+
+These results verify isolation for the tested IPv4 TCP destinations. They do not constitute exhaustive testing of every network protocol or possible network path.
 
 ### 7.3 Privilege handling
 
@@ -365,8 +371,8 @@ Current limitations include:
 - The TXT reader is terminal-based.
 - PDF viewing is not implemented.
 - The sandbox still exposes broad read-only system directories.
-- Resource limits have not been implemented.
-- Network connectivity isolation needs further testing.
+- Per-process CPU and virtual address-space limits, along with an execution timeout, have been implemented. Aggregate resource enforcement across multiple child processes still needs investigation.
+- Network isolation has passed manual IPv4 TCP connectivity tests, but broader network security testing remains necessary.
 - A dedicated AppArmor profile has not been created.
 - Further testing is needed for filesystem races, symlinks, and sandbox escape resistance.
 - No malware detection or document content inspection is performed.
@@ -394,8 +400,9 @@ Use disposable virtual machines and harmless test documents during development.
 - [ ] Implement PDF sandbox viewing.
 - [ ] Integrate a graphical document reader.
 - [ ] Improve filesystem restrictions.
-- [ ] Verify network isolation.
-- [ ] Add resource limits.
+- [x] Verify network isolation through host-versus-sandbox connectivity tests.
+- [x] Implement per-process CPU, virtual address-space, and execution-time limits.
+- [ ] Investigate aggregate resource controls using Linux cgroups.
 - [ ] Develop a dedicated AppArmor profile.
 - [ ] Perform further security testing.
 - [ ] Develop a graphical interface.
