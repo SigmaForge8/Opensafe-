@@ -6,7 +6,7 @@ OpenSafe is an educational cybersecurity project designed to open documents insi
 
 The project uses Python, Bubblewrap, and Linux namespaces to provide restricted document access.
 
-> **Project status:** Early development. Basic document validation, a Python sandbox launcher, Bubblewrap isolation, and command-line TXT viewing have been implemented and tested. PDF viewing, graphical application support, resource limits, and further security hardening remain under development.
+> **Project status:** Early development. Basic document validation, Bubblewrap isolation, command-line TXT viewing, per-process resource limits, execution timeouts, and aggregate resource enforcement using systemd and Linux cgroups have been implemented and tested. PDF viewing, graphical application support, AppArmor integration, and further security hardening remain under development.
 
 ---
 
@@ -186,7 +186,34 @@ Additional connection attempts to the default gateway and both host interface ad
 
 These results verify isolation for the tested IPv4 TCP destinations. They do not constitute exhaustive testing of every network protocol or possible network path.
 
-### 7.3 Privilege handling
+### 7.3 Resource limits and execution control
+
+OpenSafe applies both per-process resource limits and aggregate limits to the systemd scope containing the sandbox and its child processes.
+
+**Per-process limits** are applied by the Python resource-limit launcher:
+
+| Resource | Default | Enforcement |
+|---|---:|---|
+| CPU time | 10 seconds (soft), 11 seconds (hard) | `RLIMIT_CPU` |
+| Virtual address space | 512 MiB | `RLIMIT_AS` |
+| Execution timeout | 60 seconds | Python subprocess timeout and scope cleanup |
+
+**Aggregate scope limits** are applied through a systemd user scope backed by Linux cgroups:
+
+| Resource | Default | systemd property |
+|---|---:|---|
+| CPU quota | 50% of one CPU | `CPUQuota=50%` |
+| Memory | 512 MiB | `MemoryMax=512M` |
+| Swap | 0 bytes | `MemorySwapMax=0` |
+| Processes and threads | 32 tasks | `TasksMax=32` |
+
+These are initial configurable defaults, not universal optimal values. CPU quotas can throttle document processing, and memory or task limits may need adjustment for more demanding readers.
+
+Aggregate enforcement requires a working systemd user manager and compatible Linux cgroup support. The implementation has been tested in the development VM. It should not be assumed to work on every Linux distribution or execution environment.
+
+Timeout cleanup attempts to stop the complete systemd scope, including child processes, and verifies that the scope is no longer active. If termination cannot be confirmed, it attempts forced cleanup.
+
+### 7.4 Privilege handling
 
 OpenSafe is designed to run as an ordinary user rather than requiring the application to run as host root.
 
@@ -371,7 +398,7 @@ Current limitations include:
 - The TXT reader is terminal-based.
 - PDF viewing is not implemented.
 - The sandbox still exposes broad read-only system directories.
-- Per-process CPU and virtual address-space limits, along with an execution timeout, have been implemented. Aggregate resource enforcement across multiple child processes still needs investigation.
+- Per-process CPU and virtual address-space limits, an execution timeout, and aggregate systemd/cgroup CPU, memory, swap, and task limits have been implemented and tested. The configured defaults require further tuning against real document workloads.
 - Network isolation has passed manual IPv4 TCP connectivity tests, but broader network security testing remains necessary.
 - A dedicated AppArmor profile has not been created.
 - Further testing is needed for filesystem races, symlinks, and sandbox escape resistance.
@@ -402,7 +429,7 @@ Use disposable virtual machines and harmless test documents during development.
 - [ ] Improve filesystem restrictions.
 - [x] Verify network isolation through host-versus-sandbox connectivity tests.
 - [x] Implement per-process CPU, virtual address-space, and execution-time limits.
-- [ ] Investigate aggregate resource controls using Linux cgroups.
+- [x] Implement aggregate resource controls using systemd and Linux cgroups.
 - [ ] Develop a dedicated AppArmor profile.
 - [ ] Perform further security testing.
 - [ ] Develop a graphical interface.

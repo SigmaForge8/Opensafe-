@@ -1,89 +1,82 @@
-"""Tests for the OpenSafe Bubblewrap sandbox module."""
 
-from unittest.mock import patch
+"""Tests for the OpenSafe Bubblewrap and systemd sandbox."""
+
+import subprocess
+
+from unittest.mock import MagicMock, patch
 
 import pytest
+
 from opensafe.sandbox import (
     SANDBOX_DOCUMENT,
     ResourceLimits,
+    _build_systemd_command,
+    _stop_scope,
     build_sandbox_command,
     run_in_sandbox,
 )
 
 
+# ---------------- Bubblewrap command tests ----------------
+
 
 def test_build_command_includes_read_only_document(tmp_path):
-    """The selected document must be mounted read-only."""
-
     document = tmp_path / "sample.txt"
     document.write_text("OpenSafe test")
 
-    command = build_sandbox_command(document, ["/bin/cat", SANDBOX_DOCUMENT])
+    command = build_sandbox_command(
+        document, ["/bin/cat", SANDBOX_DOCUMENT]
+    )
 
     assert "--ro-bind" in command
     assert str(document.resolve()) in command
     assert SANDBOX_DOCUMENT in command
 
 
-
 def test_build_command_enables_isolation(tmp_path):
-    """Required namespaces and process isolation must be enabled."""
-
     document = tmp_path / "sample.txt"
     document.write_text("OpenSafe test")
 
-    command = build_sandbox_command(document, ["/bin/cat", SANDBOX_DOCUMENT])
+    command = build_sandbox_command(document, ["/bin/cat"])
 
-    assert "--unshare-user" in command
-    assert "--unshare-pid" in command
-    assert "--unshare-net" in command
-    assert "--die-with-parent" in command
-    assert "--new-session" in command
+    for option in (
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-net",
+        "--die-with-parent",
+        "--new-session",
+    ):
+        assert option in command
 
 
 def test_build_command_remounts_root_read_only(tmp_path):
-    """The sandbox root filesystem must be read-only."""
-
     document = tmp_path / "sample.txt"
     document.write_text("OpenSafe test")
 
-    command = build_sandbox_command(document, ["/bin/cat", SANDBOX_DOCUMENT])
+    command = build_sandbox_command(document, ["/bin/cat"])
 
-    assert "--remount-ro" in command
-
-    remount_index = command.index("--remount-ro")
-    assert command[remount_index + 1] == "/"
-
+    index = command.index("--remount-ro")
+    assert command[index + 1] == "/"
 
 
 def test_build_command_creates_writable_tmpfs(tmp_path):
-    """The sandbox must provide a separate temporary filesystem."""
-
     document = tmp_path / "sample.txt"
     document.write_text("OpenSafe test")
 
-    command = build_sandbox_command(document, ["/bin/cat", SANDBOX_DOCUMENT])
+    command = build_sandbox_command(document, ["/bin/cat"])
 
-    assert "--tmpfs" in command
-
-    tmpfs_index = command.index("--tmpfs")
-    assert command[tmpfs_index + 1] == "/tmp"
-
+    index = command.index("--tmpfs")
+    assert command[index + 1] == "/tmp"
 
 
 def test_build_command_rejects_missing_document(tmp_path):
-    """A missing document must not be passed to Bubblewrap."""
-
-    document = tmp_path / "missing.txt"
-
     with pytest.raises(FileNotFoundError):
-        build_sandbox_command(document, ["/bin/cat", SANDBOX_DOCUMENT])
-
+        build_sandbox_command(
+            tmp_path / "missing.txt", ["/bin/cat"]
+        )
 
 
 def test_build_command_rejects_empty_program(tmp_path):
-    """An empty program must be rejected."""
-
     document = tmp_path / "sample.txt"
     document.write_text("OpenSafe test")
 
@@ -91,127 +84,351 @@ def test_build_command_rejects_empty_program(tmp_path):
         build_sandbox_command(document, [])
 
 
-@patch("opensafe.sandbox.subprocess.run")
-@patch("opensafe.sandbox.build_sandbox_command")
-def test_run_in_sandbox_calls_subprocess(
-    mock_build, mock_run, tmp_path
-):
-    """The sandbox runner must execute the command with resource limits."""
-
-    document = tmp_path / "sample.txt"
-    document.write_text("OpenSafe test")
-
-    mock_build.return_value = ["/usr/bin/bwrap", "--", "/bin/cat"]
-
-    run_in_sandbox(document, ["/bin/cat"])
-
-    # Confirm the sandbox command was executed.
-    mock_run.assert_called_once()
-
-    args, kwargs = mock_run.call_args
-
-    assert args == (["/usr/bin/bwrap", "--", "/bin/cat"],)
-    assert kwargs["check"] is False
-    assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["timeout"] == 60
-
-    # Confirm that CPU and memory limits are configured.
-    assert callable(kwargs["preexec_fn"])
-
-# ---------------- Resource Limit Tests ----------------
-
+# ---------------- Resource limit tests ----------------
 
 
 def test_default_resource_limits():
-    """Default CPU, memory, and timeout limits must be configured."""
-
     limits = ResourceLimits()
 
     assert limits.cpu_seconds == 10
     assert limits.memory_bytes == 512 * 1024 * 1024
     assert limits.timeout_seconds == 60
+    assert limits.cpu_quota_percent == 50
+    assert limits.memory_max_bytes == 512 * 1024 * 1024
+    assert limits.memory_swap_max_bytes == 0
+    assert limits.tasks_max == 32
 
 
 @pytest.mark.parametrize(
-    "cpu_seconds,memory_bytes,timeout_seconds",
+    "kwargs",
     [
-        (0, 512 * 1024 * 1024, 60),
-        (-1, 512 * 1024 * 1024, 60),
-        (10, 0, 60),
-        (10, -1, 60),
-        (10, 512 * 1024 * 1024, 0),
-        (10, 512 * 1024 * 1024, -1),
+        {"cpu_seconds": 0},
+        {"cpu_seconds": -1},
+        {"memory_bytes": 0},
+        {"memory_bytes": -1},
+        {"timeout_seconds": 0},
+        {"timeout_seconds": -1},
+        {"cpu_quota_percent": 0},
+        {"cpu_quota_percent": -1},
+        {"memory_max_bytes": 0},
+        {"memory_max_bytes": -1},
+        {"tasks_max": 0},
+        {"tasks_max": -1},
+        {"memory_swap_max_bytes": -1},
     ],
 )
-def test_resource_limits_reject_invalid_values(
-    cpu_seconds, memory_bytes, timeout_seconds
-):
-    """Zero and negative resource limits must be rejected."""
-
+def test_resource_limits_reject_invalid_values(kwargs):
     with pytest.raises(ValueError):
-        ResourceLimits(
-            cpu_seconds=cpu_seconds,
-            memory_bytes=memory_bytes,
-            timeout_seconds=timeout_seconds,
-        )
+        ResourceLimits(**kwargs)
 
 
 @pytest.mark.parametrize(
-    "cpu_seconds,memory_bytes,timeout_seconds",
+    "kwargs",
     [
-        (10.5, 512 * 1024 * 1024, 60),
-        (10, 512.5 * 1024 * 1024, 60),
-        (10, 512 * 1024 * 1024, 60.5),
-        (True, 512 * 1024 * 1024, 60),
+        {"cpu_seconds": 10.5},
+        {"memory_bytes": 512.5},
+        {"timeout_seconds": 60.5},
+        {"cpu_quota_percent": 50.5},
+        {"memory_max_bytes": 512.5},
+        {"memory_swap_max_bytes": 0.5},
+        {"tasks_max": 32.5},
+        {"cpu_seconds": True},
     ],
 )
-def test_resource_limits_reject_non_integer_values(
-    cpu_seconds, memory_bytes, timeout_seconds
-):
-    """Resource limits must use integers, not floats or booleans."""
-
+def test_resource_limits_reject_non_integer_values(kwargs):
     with pytest.raises(ValueError):
-        ResourceLimits(
-            cpu_seconds=cpu_seconds,
-            memory_bytes=memory_bytes,
-            timeout_seconds=timeout_seconds,
-        )
+        ResourceLimits(**kwargs)
 
 
+def test_resource_limits_reject_excessive_cpu_quota():
+    with pytest.raises(ValueError, match="1000 percent"):
+        ResourceLimits(cpu_quota_percent=1001)
 
-def test_custom_resource_limits_are_used(tmp_path):
-    """Custom timeout must be passed to the subprocess runner."""
 
-    document = tmp_path / "sample.txt"
-    document.write_text("OpenSafe test")
+def test_zero_swap_is_allowed():
+    limits = ResourceLimits(memory_swap_max_bytes=0)
+    assert limits.memory_swap_max_bytes == 0
 
-    custom_limits = ResourceLimits(
+
+# ---------------- systemd command tests ----------------
+
+
+def test_systemd_command_contains_resource_limits():
+    limits = ResourceLimits()
+
+    command = _build_systemd_command(
+        ["/usr/bin/bwrap", "--", "/bin/cat"],
+        limits,
+        "opensafe-test",
+    )
+
+    assert "--user" in command
+    assert "--scope" in command
+    assert "--collect" in command
+    assert "--unit=opensafe-test" in command
+    assert "--property=CPUQuota=50%" in command
+    assert "--property=MemoryMax=536870912" in command
+    assert "--property=MemorySwapMax=0" in command
+    assert "--property=TasksMax=32" in command
+
+
+def test_custom_systemd_limits_are_used():
+    limits = ResourceLimits(
         cpu_seconds=5,
         memory_bytes=256 * 1024 * 1024,
         timeout_seconds=20,
+        cpu_quota_percent=75,
+        memory_max_bytes=384 * 1024 * 1024,
+        memory_swap_max_bytes=64 * 1024 * 1024,
+        tasks_max=16,
     )
 
-    with patch("opensafe.sandbox.subprocess.run") as mock_run:
-        with patch(
-            "opensafe.sandbox.build_sandbox_command"
-        ) as mock_build:
+    command = _build_systemd_command(
+        ["/usr/bin/bwrap"],
+        limits,
+        "opensafe-custom",
+    )
 
-            mock_build.return_value = [
-                "/usr/bin/bwrap",
-                "--",
-                "/bin/cat",
-            ]
+    assert "--property=CPUQuota=75%" in command
+    assert "--property=MemoryMax=402653184" in command
+    assert "--property=MemorySwapMax=67108864" in command
+    assert "--property=TasksMax=16" in command
+    assert "5" in command
+    assert str(256 * 1024 * 1024) in command
 
-            run_in_sandbox(
-                document,
-                ["/bin/cat"],
-                limits=custom_limits,
-            )
 
-            mock_run.assert_called_once()
+# ---------------- Sandbox runner tests ----------------
 
-            _, kwargs = mock_run.call_args
 
-            assert kwargs["timeout"] == 20
-            assert callable(kwargs["preexec_fn"])
+@patch("opensafe.sandbox.subprocess.Popen")
+@patch("opensafe.sandbox.build_sandbox_command")
+def test_run_in_sandbox_uses_systemd_scope(
+    mock_build, mock_popen, tmp_path
+):
+    document = tmp_path / "sample.txt"
+    document.write_text("OpenSafe test")
+
+    mock_build.return_value = [
+        "/usr/bin/bwrap", "--", "/bin/cat"
+    ]
+
+    process = MagicMock()
+    process.communicate.return_value = ("document output", "")
+    process.returncode = 0
+    mock_popen.return_value = process
+
+    result = run_in_sandbox(document, ["/bin/cat"])
+
+    mock_popen.assert_called_once()
+    args, kwargs = mock_popen.call_args
+
+    assert "--scope" in args[0]
+    assert "--property=CPUQuota=50%" in args[0]
+    assert "--property=MemoryMax=536870912" in args[0]
+    assert "--property=MemorySwapMax=0" in args[0]
+    assert "--property=TasksMax=32" in args[0]
+
+    assert kwargs["stdout"] is not None
+    assert kwargs["stderr"] is not None
+    assert kwargs["text"] is True
+
+    process.communicate.assert_called_once_with(timeout=60)
+
+    assert result.returncode == 0
+    assert result.stdout == "document output"
+
+
+@patch("opensafe.sandbox.subprocess.Popen")
+@patch("opensafe.sandbox.build_sandbox_command")
+def test_custom_timeout_is_used(
+    mock_build, mock_popen, tmp_path
+):
+    document = tmp_path / "sample.txt"
+    document.write_text("OpenSafe test")
+
+    mock_build.return_value = ["/usr/bin/bwrap"]
+
+    process = MagicMock()
+    process.communicate.return_value = ("", "")
+    process.returncode = 0
+    mock_popen.return_value = process
+
+    limits = ResourceLimits(
+        cpu_seconds=5,
+        memory_bytes=256 * 1024 * 1024,
+        timeout_seconds=20,
+        cpu_quota_percent=75,
+        memory_max_bytes=384 * 1024 * 1024,
+        tasks_max=16,
+    )
+
+    run_in_sandbox(
+        document,
+        ["/bin/cat"],
+        limits=limits,
+    )
+
+    process.communicate.assert_called_once_with(timeout=20)
+
+
+@patch("opensafe.sandbox._stop_scope")
+@patch("opensafe.sandbox.subprocess.Popen")
+@patch("opensafe.sandbox.build_sandbox_command")
+def test_timeout_stops_scope_and_kills_launcher(
+    mock_build, mock_popen, mock_stop_scope, tmp_path
+):
+    document = tmp_path / "sample.txt"
+    document.write_text("OpenSafe test")
+
+    mock_build.return_value = ["/usr/bin/bwrap"]
+
+    process = MagicMock()
+    process.communicate.side_effect = (
+        pytest.importorskip("subprocess").TimeoutExpired(
+            cmd="systemd-run",
+            timeout=5,
+        )
+    )
+    process.poll.return_value = None
+    mock_popen.return_value = process
+
+    with pytest.raises(
+        pytest.importorskip("subprocess").TimeoutExpired
+    ):
+        run_in_sandbox(
+            document,
+            ["/bin/sleep", "120"],
+            limits=ResourceLimits(timeout_seconds=5),
+        )
+
+    mock_stop_scope.assert_called_once()
+    process.kill.assert_called_once()
+    process.wait.assert_called_once_with(timeout=5)
+    process.stdout.close.assert_called_once()
+    process.stderr.close.assert_called_once()
+    process.communicate.assert_called_once()
+
+
+
+# ---------------- Systemd scope cleanup tests ----------------
+
+
+def completed(returncode=0, stdout="", stderr=""):
+    return subprocess.CompletedProcess(
+        args=["systemctl"],
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_verifies_successful_normal_stop(mock_run):
+    mock_run.side_effect = [
+        completed(),
+        completed(returncode=3, stdout="inactive"),
+    ]
+
+    _stop_scope("opensafe-test")
+
+    assert mock_run.call_count == 2
+    assert mock_run.call_args_list[0].args[0][-2:] == [
+        "stop", "opensafe-test.scope",
+    ]
+    assert mock_run.call_args_list[1].args[0][-2:] == [
+        "is-active", "opensafe-test.scope",
+    ]
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_force_kills_if_successful_stop_remains_active(mock_run):
+    mock_run.side_effect = [
+        completed(),
+        completed(returncode=0, stdout="active"),
+        completed(),
+        completed(),
+        completed(returncode=3, stdout="inactive"),
+    ]
+
+    _stop_scope("opensafe-test")
+
+    assert mock_run.call_count == 5
+    kill_command = mock_run.call_args_list[2].args[0]
+
+    assert "kill" in kill_command
+    assert "--kill-whom=all" in kill_command
+    assert "--signal=KILL" in kill_command
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_uses_force_kill_when_stop_fails(mock_run):
+    mock_run.side_effect = [
+        completed(returncode=1, stderr="Stop failed"),
+        completed(returncode=0, stdout="active"),
+        completed(),
+        completed(),
+        completed(returncode=3, stdout="inactive"),
+    ]
+
+    _stop_scope("opensafe-test")
+
+    assert mock_run.call_count == 5
+    assert "kill" in mock_run.call_args_list[2].args[0]
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_raises_if_scope_remains_active(mock_run):
+    mock_run.side_effect = [
+        completed(returncode=1, stderr="Stop failed"),
+        completed(returncode=0, stdout="active"),
+        completed(returncode=1, stderr="Kill failed"),
+        completed(returncode=1, stderr="Retry failed"),
+        completed(returncode=0, stdout="active"),
+    ]
+
+    with pytest.raises(RuntimeError, match="Failed to confirm termination"):
+        _stop_scope("opensafe-test")
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_uses_force_kill_when_initial_stop_times_out(mock_run):
+    mock_run.side_effect = [
+        subprocess.TimeoutExpired(cmd="systemctl stop", timeout=10),
+        completed(returncode=0, stdout="active"),
+        completed(),
+        completed(),
+        completed(returncode=3, stdout="inactive"),
+    ]
+
+    _stop_scope("opensafe-test")
+
+    assert mock_run.call_count == 5
+    assert "kill" in mock_run.call_args_list[2].args[0]
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_raises_when_final_state_verification_times_out(mock_run):
+    mock_run.side_effect = [
+        completed(),
+        subprocess.TimeoutExpired(cmd="systemctl is-active", timeout=10),
+        completed(),
+        completed(),
+        subprocess.TimeoutExpired(cmd="systemctl is-active", timeout=10),
+    ]
+
+    with pytest.raises(RuntimeError, match="Failed to confirm termination"):
+        _stop_scope("opensafe-test")
+
+
+@patch("opensafe.sandbox.subprocess.run")
+def test_stop_scope_rejects_unknown_final_state(mock_run):
+    mock_run.side_effect = [
+        completed(returncode=1, stderr="Stop failed"),
+        completed(returncode=0, stdout="active"),
+        completed(),
+        completed(),
+        completed(returncode=3, stdout="unknown"),
+    ]
+
+    with pytest.raises(RuntimeError, match="Failed to confirm termination"):
+        _stop_scope("opensafe-test")
