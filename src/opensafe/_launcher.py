@@ -39,22 +39,33 @@ def main():
         print("A command must be provided.", file=sys.stderr)
         return 2
 
-    # Apply per-process CPU limit.
-    resource.setrlimit(
-        resource.RLIMIT_CPU,
-        (cpu_seconds, cpu_seconds + 1),
-    )
+    # Apply per-process CPU and memory limits.
+    try:
+        resource.setrlimit(
+            resource.RLIMIT_CPU,
+            (cpu_seconds, cpu_seconds + 1),
+        )
 
-    # Apply per-process virtual address-space limit.
-    resource.setrlimit(
-        resource.RLIMIT_AS,
-        (memory_bytes, memory_bytes),
-    )
+        resource.setrlimit(
+            resource.RLIMIT_AS,
+            (memory_bytes, memory_bytes),
+        )
+    except (OSError, ValueError, OverflowError) as exc:
+        print(
+            f"OpenSafe launcher: failed to apply resource limits: {exc}",
+            file=sys.stderr,
+        )
+        return 2
 
     # Replace this launcher with Bubblewrap.
-    os.execvp(command[0], command)
-
-    return 0
+    try:
+        os.execvp(command[0], command)
+    except OSError as exc:
+        print(
+            f"OpenSafe launcher: failed to execute {command[0]!r}: {exc}",
+            file=sys.stderr,
+        )
+        return 2
 
 
 if __name__ == "__main__":
