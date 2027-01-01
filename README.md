@@ -211,7 +211,7 @@ These are initial configurable defaults, not universal optimal values. CPU quota
 
 Aggregate enforcement requires a working systemd user manager and compatible Linux cgroup support. The implementation has been tested in the development VM. It should not be assumed to work on every Linux distribution or execution environment.
 
-Timeout cleanup attempts to stop the complete systemd scope, including child processes, and verifies that the scope is no longer active. If termination cannot be confirmed, it attempts forced cleanup.
+Timeout cleanup attempts to stop the complete systemd scope, including child processes, and verifies that the scope is no longer active. If termination cannot be confirmed, it attempts forced cleanup. Live timeout and parent-child execution tests in the development VM confirmed that the OpenSafe systemd scope was no longer present after cleanup.
 
 ### 7.4 Privilege handling
 
