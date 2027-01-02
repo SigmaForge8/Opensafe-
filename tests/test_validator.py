@@ -1,6 +1,14 @@
 """Tests for OpenSafe document validation."""
 
-from opensafe.validator import validate_document, MAX_FILE_SIZE
+import os
+
+import pytest
+
+from opensafe.validator import (
+    validate_document,
+    open_validated_document,
+    MAX_FILE_SIZE,
+)
 
 
 def test_valid_text_document(tmp_path):
@@ -108,3 +116,21 @@ def test_invalid_path_type_is_rejected():
     assert is_valid is False
     assert "Unable to validate document" in message
     assert path is None
+
+
+def test_validated_document_descriptor_closes_after_context(tmp_path):
+    """The validated file descriptor must close after leaving the context."""
+
+    document = tmp_path / "sample.txt"
+    document.write_text("OpenSafe descriptor test")
+
+    with open_validated_document(document) as result:
+        is_valid, message, path, descriptor, file_info = result
+
+        assert is_valid is True
+        assert file_info.st_size == len(
+            "OpenSafe descriptor test"
+        )
+
+    with pytest.raises(OSError):
+        os.fstat(descriptor)

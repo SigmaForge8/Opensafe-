@@ -133,6 +133,8 @@ OpenSafe currently accepts the following document extensions:
 | PDF | Basic validation supported; sandbox viewing not implemented |
 | TXT | Validation and sandbox viewing implemented |
 
+The validator opens the selected document and checks its properties through the same file descriptor. This helps ensure that the sandbox uses the originally validated file, even if its pathname is subsequently replaced.
+
 The validation module performs these checks:
 
 1. A document path must be provided.
@@ -156,7 +158,7 @@ The current sandbox configuration includes:
 | PID namespace | `--unshare-pid` |
 | Network namespace | `--unshare-net` |
 | Read-only system directories | `--ro-bind` |
-| Read-only selected document | `--ro-bind` |
+| Read-only document snapshot | `--ro-bind` |
 | Temporary storage | `--tmpfs /tmp` |
 | Process termination handling | `--die-with-parent` |
 | Separate terminal session | `--new-session` |
@@ -169,7 +171,7 @@ The current implementation:
 - Exposes `/usr`, `/lib`, and `/lib64` as read-only.
 - Exposes the dynamic linker cache and SSL certificates as read-only.
 - Does not mount the host home directory.
-- Mounts the selected document at `/document.txt` as read-only.
+- Creates a private snapshot of the validated document and mounts it at `/document.txt` as read-only.
 - Creates temporary writable storage at `/tmp`.
 
 The sandbox therefore has a restricted filesystem view rather than unrestricted access to the host filesystem.
@@ -213,7 +215,18 @@ Aggregate enforcement requires a working systemd user manager and compatible Lin
 
 Timeout cleanup attempts to stop the complete systemd scope, including child processes, and verifies that the scope is no longer active. If termination cannot be confirmed, it attempts forced cleanup. Live timeout and parent-child execution tests in the development VM confirmed that the OpenSafe systemd scope was no longer present after cleanup.
 
-### 7.4 Privilege handling
+### 7.4 Document snapshot and file consistency
+
+OpenSafe uses the file descriptor obtained during document validation. Instead of resolving the original pathname again, the application copies the opened document into a private temporary snapshot.
+
+The snapshot is created with restrictive permissions and mounted read-only inside Bubblewrap at `/document.txt`.
+
+The snapshot process checks file metadata before and after copying and verifies the number of bytes copied. Detected changes during snapshot creation are rejected. This helps protect against pathname replacement after validation, but does not guarantee protection against every possible concurrent-write scenario.
+
+The temporary snapshot is cleaned up after sandbox execution finishes.
+
+
+### 7.5 Privilege handling
 
 OpenSafe is designed to run as an ordinary user rather than requiring the application to run as host root.
 
@@ -301,7 +314,7 @@ The tests cover:
 - Empty program rejection.
 - Subprocess execution configuration.
 
-**Latest verified result: 65 tests passed.**
+**Latest verified result: 70 tests passed.**
 
 The automated tests include mocked subprocess tests. Actual Bubblewrap execution has also been tested separately in the development VM.
 
@@ -364,10 +377,12 @@ These tests establish basic functionality. They do not constitute a complete sec
 | CLI validation integration | Completed |
 | Python sandbox launcher | Implemented and tested |
 | Read-only document access | Tested |
+| Validated file-descriptor handling | Implemented and tested |
+| Private document snapshot | Implemented and tested |
 | Temporary storage | Tested |
 | User/PID/network namespace creation | Tested |
 | TXT sandbox CLI integration | Implemented and tested |
-| Automated test suite | 65 tests passed |
+| Automated test suite | 70 tests passed |
 | PDF sandbox viewing | Pending |
 | Graphical document viewer | Pending |
 | Per-process and aggregate resource limits | Implemented and tested |

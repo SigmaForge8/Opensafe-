@@ -1,11 +1,15 @@
 
 """Tests for the OpenSafe Bubblewrap and systemd sandbox."""
 
+import os
+import stat
 import subprocess
 
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+from opensafe.validator import open_validated_document
 
 from opensafe.sandbox import (
     SANDBOX_DOCUMENT,
@@ -14,6 +18,7 @@ from opensafe.sandbox import (
     _stop_scope,
     build_sandbox_command,
     run_in_sandbox,
+    _create_document_snapshot,
 )
 
 
@@ -432,3 +437,121 @@ def test_stop_scope_rejects_unknown_final_state(mock_run):
 
     with pytest.raises(RuntimeError, match="Failed to confirm termination"):
         _stop_scope("opensafe-test")
+
+
+# ---------------- Document snapshot security tests ----------------
+
+
+def test_snapshot_preserves_document_content_and_read_only_mode(tmp_path):
+    """A snapshot must preserve content and have read-only permissions."""
+
+    document = tmp_path / "sample.txt"
+    snapshot = tmp_path / "snapshot.txt"
+    expected = "OpenSafe snapshot security test"
+    document.write_text(expected)
+
+    with open_validated_document(document) as result:
+        is_valid, _, _, descriptor, file_info = result
+        assert is_valid is True
+
+        _create_document_snapshot(
+            descriptor, snapshot, expected_info=file_info
+        )
+
+    assert snapshot.read_text() == expected
+    assert stat.S_IMODE(snapshot.stat().st_mode) == 0o400
+
+
+def test_snapshot_uses_open_file_after_path_is_replaced(tmp_path):
+    """Replacing the pathname must not replace the already-open document."""
+
+    document = tmp_path / "sample.txt"
+    replacement = tmp_path / "replacement.txt"
+    snapshot = tmp_path / "snapshot.txt"
+
+    document.write_text("ORIGINAL DOCUMENT")
+    replacement.write_text("MALICIOUS REPLACEMENT")
+
+    with open_validated_document(document) as result:
+        is_valid, _, _, descriptor, file_info = result
+        assert is_valid is True
+
+        document.unlink()
+        document.symlink_to(replacement)
+
+        _create_document_snapshot(
+            descriptor, snapshot, expected_info=file_info
+        )
+
+    assert snapshot.read_text() == "ORIGINAL DOCUMENT"
+    assert snapshot.read_text() != replacement.read_text()
+
+
+def test_snapshot_rejects_change_after_validation(tmp_path):
+    """A document changed after validation must not be snapshotted."""
+
+    document = tmp_path / "sample.txt"
+    snapshot = tmp_path / "snapshot.txt"
+    document.write_text("Original content")
+
+    with open_validated_document(document) as result:
+        is_valid, _, _, descriptor, file_info = result
+        assert is_valid is True
+
+        document.write_text("Changed after validation")
+
+        with pytest.raises(
+            RuntimeError,
+            match="changed after validation",
+        ):
+            _create_document_snapshot(
+                descriptor,
+                snapshot,
+                expected_info=file_info,
+            )
+
+    assert not snapshot.exists()
+
+
+def test_snapshot_rejects_change_during_copy(tmp_path, monkeypatch):
+    """A document modified during snapshot copying must be rejected."""
+
+    import os
+
+    document = tmp_path / "sample.txt"
+    snapshot = tmp_path / "snapshot.txt"
+
+    # Make the document larger than the 1 MB copy chunk.
+    document.write_bytes(b"A" * (1024 * 1024 + 100))
+
+    original_pread = os.pread
+    changed = False
+
+    def modify_document_after_first_read(fd, size, offset):
+        nonlocal changed
+
+        chunk = original_pread(fd, size, offset)
+
+        if chunk and not changed:
+            document.write_text("Changed during snapshot creation")
+            changed = True
+
+        return chunk
+
+    monkeypatch.setattr(
+        "opensafe.sandbox.os.pread",
+        modify_document_after_first_read,
+    )
+
+    with open_validated_document(document) as result:
+        is_valid, _, _, descriptor, file_info = result
+        assert is_valid is True
+
+        with pytest.raises(RuntimeError, match="changed"):
+            _create_document_snapshot(
+                descriptor,
+                snapshot,
+                expected_info=file_info,
+            )
+
+    assert changed is True

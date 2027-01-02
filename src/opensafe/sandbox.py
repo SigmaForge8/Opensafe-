@@ -5,9 +5,12 @@ Uses Bubblewrap for isolation and systemd cgroups
 for aggregate resource enforcement.
 """
 
+import os
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 
 from dataclasses import dataclass
@@ -54,6 +57,77 @@ class ResourceLimits:
             raise ValueError(
                 "Memory swap limit must be a non-negative integer."
             )
+
+
+
+def _create_document_snapshot(
+    document_fd,
+    snapshot_path,
+    expected_info=None,
+):
+    """Create a private snapshot from the already-open document."""
+
+    before = os.fstat(document_fd)
+
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("The opened document is not a regular file.")
+
+    if expected_info is not None:
+        expected_state = (
+            expected_info.st_dev,
+            expected_info.st_ino,
+            expected_info.st_size,
+            expected_info.st_mtime_ns,
+        )
+        current_state = (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+        )
+
+        if current_state != expected_state:
+            raise RuntimeError(
+                "Document changed after validation and before snapshot creation."
+            )
+
+    if before.st_size > 50 * 1024 * 1024:
+        raise ValueError("Document exceeds the 50 MB size limit.")
+
+    offset = 0
+
+    with open(snapshot_path, "xb") as snapshot:
+        os.fchmod(snapshot.fileno(), 0o400)
+
+        while True:
+            chunk = os.pread(document_fd, 1024 * 1024, offset)
+
+            if not chunk:
+                break
+
+            offset += len(chunk)
+
+            if offset > 50 * 1024 * 1024:
+                raise ValueError("Document exceeds the 50 MB size limit.")
+
+            snapshot.write(chunk)
+
+        snapshot.flush()
+        os.fsync(snapshot.fileno())
+
+    after = os.fstat(document_fd)
+
+    if (
+        before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+        or before.st_ctime_ns != after.st_ctime_ns
+        or offset != before.st_size
+    ):
+        raise RuntimeError(
+            "Document changed while its security snapshot was being created."
+        )
+
+    os.chmod(snapshot_path, 0o400)
 
 
 def build_sandbox_command(document_path, program):
@@ -197,70 +271,96 @@ def _stop_scope(unit_name):
 
 
 
-def run_in_sandbox(document_path, program, limits=None):
+def run_in_sandbox(
+    document_path,
+    program,
+    limits=None,
+    document_fd=None,
+    document_info=None,
+):
     """
-    Execute the sandbox inside a resource-limited systemd scope.
+    Execute a private document snapshot inside a resource-limited sandbox.
 
-    The timeout stops the complete scope, including child processes.
+    When a validated descriptor is supplied, the snapshot is copied from
+    that already-open file. Otherwise, this function opens the path itself
+    for backward compatibility with direct callers.
     """
 
     active_limits = limits or ResourceLimits()
-    command = build_sandbox_command(document_path, program)
+    owned_fd = None
 
-    unit_name = f"opensafe-{uuid.uuid4().hex[:12]}"
-
-    systemd_command = _build_systemd_command(
-        command,
-        active_limits,
-        unit_name,
-    )
-
-    process = subprocess.Popen(
-        systemd_command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    if document_fd is None:
+        flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK
+        owned_fd = os.open(document_path, flags)
+        document_fd = owned_fd
 
     try:
-        stdout, stderr = process.communicate(
-            timeout=active_limits.timeout_seconds
-        )
+        unit_name = f"opensafe-{uuid.uuid4().hex[:12]}"
 
-    except subprocess.TimeoutExpired as timeout_error:
-        cleanup_error = None
+        with tempfile.TemporaryDirectory(prefix="opensafe-") as temp_dir:
+            snapshot_path = Path(temp_dir) / "document"
 
-        # First, attempt to stop every process in the systemd scope.
-        try:
-            _stop_scope(unit_name)
-        except Exception as exc:
-            cleanup_error = exc
+            _create_document_snapshot(
+                document_fd,
+                snapshot_path,
+                expected_info=document_info,
+            )
 
-        # Ensure the systemd-run client itself cannot remain stuck.
-        if process.poll() is None:
-            process.kill()
+            command = build_sandbox_command(snapshot_path, program)
 
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired as exc:
-            cleanup_error = cleanup_error or exc
+            systemd_command = _build_systemd_command(
+                command,
+                active_limits,
+                unit_name,
+            )
 
-        # Close our pipe handles. Do not wait indefinitely for child-held pipes.
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                stream.close()
+            process = subprocess.Popen(
+                systemd_command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
 
-        if cleanup_error is not None:
-            raise RuntimeError(
-                f"Sandbox timed out and cleanup was not fully confirmed: "
-                f"{cleanup_error}"
-            ) from cleanup_error
+            try:
+                stdout, stderr = process.communicate(
+                    timeout=active_limits.timeout_seconds
+                )
 
-        raise timeout_error
+            except subprocess.TimeoutExpired as timeout_error:
+                cleanup_error = None
 
-    return subprocess.CompletedProcess(
-        systemd_command,
-        process.returncode,
-        stdout,
-        stderr,
-    )
+                try:
+                    _stop_scope(unit_name)
+                except Exception as exc:
+                    cleanup_error = exc
+
+                if process.poll() is None:
+                    process.kill()
+
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired as exc:
+                    cleanup_error = cleanup_error or exc
+
+                for stream in (process.stdout, process.stderr):
+                    if stream is not None:
+                        stream.close()
+
+                if cleanup_error is not None:
+                    raise RuntimeError(
+                        "Sandbox timed out and cleanup was not fully confirmed: "
+                        f"{cleanup_error}"
+                    ) from cleanup_error
+
+                raise timeout_error
+
+            return subprocess.CompletedProcess(
+                systemd_command,
+                process.returncode,
+                stdout,
+                stderr,
+            )
+
+    finally:
+        if owned_fd is not None:
+            os.close(owned_fd)
