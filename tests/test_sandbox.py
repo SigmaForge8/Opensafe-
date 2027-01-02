@@ -511,3 +511,47 @@ def test_snapshot_rejects_change_after_validation(tmp_path):
             )
 
     assert not snapshot.exists()
+
+
+def test_snapshot_rejects_change_during_copy(tmp_path, monkeypatch):
+    """A document modified during snapshot copying must be rejected."""
+
+    import os
+
+    document = tmp_path / "sample.txt"
+    snapshot = tmp_path / "snapshot.txt"
+
+    # Make the document larger than the 1 MB copy chunk.
+    document.write_bytes(b"A" * (1024 * 1024 + 100))
+
+    original_pread = os.pread
+    changed = False
+
+    def modify_document_after_first_read(fd, size, offset):
+        nonlocal changed
+
+        chunk = original_pread(fd, size, offset)
+
+        if chunk and not changed:
+            document.write_text("Changed during snapshot creation")
+            changed = True
+
+        return chunk
+
+    monkeypatch.setattr(
+        "opensafe.sandbox.os.pread",
+        modify_document_after_first_read,
+    )
+
+    with open_validated_document(document) as result:
+        is_valid, _, _, descriptor, file_info = result
+        assert is_valid is True
+
+        with pytest.raises(RuntimeError, match="changed"):
+            _create_document_snapshot(
+                descriptor,
+                snapshot,
+                expected_info=file_info,
+            )
+
+    assert changed is True

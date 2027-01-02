@@ -314,7 +314,7 @@ The tests cover:
 - Empty program rejection.
 - Subprocess execution configuration.
 
-**Latest verified result: 69 tests passed.**
+**Latest verified result: 70 tests passed.**
 
 The automated tests include mocked subprocess tests. Actual Bubblewrap execution has also been tested separately in the development VM.
 
@@ -382,7 +382,7 @@ These tests establish basic functionality. They do not constitute a complete sec
 | Temporary storage | Tested |
 | User/PID/network namespace creation | Tested |
 | TXT sandbox CLI integration | Implemented and tested |
-| Automated test suite | 69 tests passed |
+| Automated test suite | 70 tests passed |
 | PDF sandbox viewing | Pending |
 | Graphical document viewer | Pending |
 | Per-process and aggregate resource limits | Implemented and tested |
