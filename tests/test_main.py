@@ -1,6 +1,8 @@
 
 """Automated tests for the OpenSafe command-line application."""
 
+import os
+
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
@@ -61,9 +63,16 @@ def test_valid_document_argument(tmp_path, capsys):
         stderr="",
     )
 
+    descriptor_info = {}
+
+    def sandbox_spy(document_path, program, document_fd=None, document_info=None):
+        descriptor_info["stat"] = os.fstat(document_fd)
+        descriptor_info["document_info"] = document_info
+        return mock_result
+
     with patch(
         "opensafe.main.run_in_sandbox",
-        return_value=mock_result,
+        side_effect=sandbox_spy,
     ) as mock_sandbox:
 
         result = main([str(document)])
@@ -75,10 +84,25 @@ def test_valid_document_argument(tmp_path, capsys):
     assert "Starting TXT document in sandbox" in captured.out
     assert "OpenSafe CLI integration test" in captured.out
 
-    mock_sandbox.assert_called_once_with(
-        document.resolve(),
+    mock_sandbox.assert_called_once()
+    call_args = mock_sandbox.call_args
+
+    assert call_args.args == (
+        document.absolute(),
         ["/bin/cat", "/document.txt"],
     )
+    descriptor = call_args.kwargs["document_fd"]
+    document_info = call_args.kwargs["document_info"]
+
+    assert isinstance(descriptor, int)
+    assert descriptor_info["stat"].st_ino == document_info.st_ino
+    assert descriptor_info["stat"].st_dev == document_info.st_dev
+    assert descriptor_info["document_info"].st_size == len(
+        "OpenSafe CLI integration test"
+    )
+
+    with pytest.raises(OSError):
+        os.fstat(descriptor)
 
 
 def test_invalid_document_argument(tmp_path, capsys):
